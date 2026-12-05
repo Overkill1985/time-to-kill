@@ -411,6 +411,97 @@ def _backtest_totals(settings: Settings, sport: Sport) -> int:
     return 0
 
 
+def _backtest_cfb_totals(args: argparse.Namespace, settings: Settings) -> int:
+    """With --train and --validate: the plays model on those two seasons alone.
+    Otherwise the full study on the sport's own splits (burn-in, TRAIN, VALIDATE),
+    both variants; --holdout scores one more season for the chosen variant."""
+    from ttk.db.session import make_engine, make_session_factory
+    from ttk.research.cfb_model import CFB_SPLITS
+    from ttk.research.cfb_totals import FEATURES, MIN_GAMES, backtest, load_team_plays, study
+    from ttk.research.espn_models import load_sport
+    from ttk.research.totals import Calibration, TotalsReport
+    from ttk.services.forward_models import CONFIGS
+
+    def show(label: str, r: TotalsReport) -> None:
+        (sd, sse), (ad, ase) = r.standalone_vs_market, r.anchored_vs_market
+        print(
+            f"{label}: {r.games} games, error {r.rmse:.2f} vs closing total {r.market_rmse:.2f}; "
+            f"{r.priced} priced: standalone {sd:+.5f} (z {sd / sse if sse else 0:+.2f}), "
+            f"anchored {ad:+.5f} (z {ad / ase if ase else 0:+.2f})"
+        )
+        for edge, (n, roi) in r.anchored_bets.items():
+            print(f"    anchored edge >= {edge:.0%}: {n} bets, ROI {roi:+.1%}")
+
+    def describe(cal: Calibration) -> str:
+        return (
+            f"calibration {cal.intercept:+.2f} + {cal.slope:.3f} x predicted, sigma {cal.sigma:.2f}"
+        )
+
+    two_seasons = args.train is not None or args.validate is not None
+    if two_seasons:
+        if args.train is None or args.validate is None or args.train >= args.validate:
+            print("--train must be given with a later --validate season.", file=sys.stderr)
+            return 2
+        train, validate = (args.train, args.train), (args.validate, args.validate)
+        window = (args.train, args.validate)
+    else:
+        train, validate = CFB_SPLITS.train, CFB_SPLITS.validate
+        last = args.holdout if args.holdout is not None else validate[1]
+        if last < validate[1] or (args.holdout is not None and args.holdout <= validate[1]):
+            print("--holdout must be a season after VALIDATE.", file=sys.stderr)
+            return 2
+        window = (CFB_SPLITS.burn_in[0], last)
+    factory = make_session_factory(make_engine(settings.database_url))
+    with factory() as session:
+        data = load_sport(session, CONFIGS[Sport.CFB])
+        team_plays = load_team_plays(session, window)
+    games = [g for g in data.games if window[0] <= g.season <= window[1]]
+
+    if two_seasons:
+        result = backtest(games, team_plays, data.closes, train, validate)
+        for params, rmse in result.grid:
+            print(
+                f"half-life {params.half_life:>4g}  carryover {params.carryover}  "
+                f"opponent-adjusted {params.opponent_adjust!s:<5}  TRAIN error {rmse:.3f}"
+            )
+        p = result.params
+        print(
+            f"\nchosen: half-life {p.half_life:g}, carryover {p.carryover}, "
+            f"opponent-adjusted {p.opponent_adjust}; {describe(result.calibration)}"
+        )
+        show(f"TRAIN {train[0]}", result.train)
+        show(f"VALIDATE {validate[0]}", result.validate)
+        print(f"Ratings start cold in {window[0]}.")
+    else:
+        holdout = (args.holdout, args.holdout) if args.holdout is not None else None
+        res = study(games, team_plays, data.closes, train, validate, holdout)
+        for v in res.variants.values():
+            p = v.params
+            print(
+                f"\n{v.name}: half-life {p.half_life:g}, carryover {p.carryover}, "
+                f"opponent-adjusted {p.opponent_adjust}; {describe(v.calibration)}"
+            )
+            if v.model is not None:
+                terms = ", ".join(
+                    f"{n} {c:+.3f}"
+                    for n, c in zip(("total", *FEATURES), v.model.coefs, strict=True)
+                )
+                print(f"  fit: {v.model.intercept:+.2f}; {terms}")
+            show(f"  TRAIN {train[0]}-{train[1]}", v.train)
+            show(f"  VALIDATE {validate[0]}-{validate[1]}", v.validate)
+            if v.holdout is not None:
+                show(
+                    f"  HOLDOUT {args.holdout} (chosen variant, scored for the first time)",
+                    v.holdout,
+                )
+        print(f"\nchosen by VALIDATE error: {res.chosen}")
+    print(
+        f"Games count once both teams have {MIN_GAMES} games of history. "
+        "Log loss differences: negative beats the market."
+    )
+    return 0
+
+
 def _score_test(args: argparse.Namespace, settings: Settings) -> int:
     """Score every frozen model of a sport on its sealed test seasons, once."""
     import json
@@ -568,6 +659,15 @@ def register(sub: Any) -> None:
         "backtest-cfb-wind",
         help="College football totals vs archive wind (needs `ttk import-cfb-weather`)",
     )
+    bt_cfb_totals = sub.add_parser(
+        "backtest-cfb-totals",
+        help="Tune and backtest a college football totals model (plays and points per play)",
+    )
+    bt_cfb_totals.add_argument("--train", type=int, help="Two seasons only: the one to fit on")
+    bt_cfb_totals.add_argument("--validate", type=int, help="Two seasons only: the one to score")
+    bt_cfb_totals.add_argument(
+        "--holdout", type=int, help="Full study: a later season to score once, chosen variant only"
+    )
     bt_totals = sub.add_parser(
         "backtest-totals", help="Tune and backtest a basketball totals model (pace and efficiency)"
     )
@@ -583,6 +683,7 @@ HANDLERS: dict[str, Handler] = {
     "backtest-ncaab": lambda a, s: _backtest_espn(a, s.database_url, Sport.NCAAB),
     "backtest-totals": lambda a, s: _backtest_totals(s, a.sport),
     "backtest-cfb-wind": lambda a, s: _backtest_cfb_wind(s),
+    "backtest-cfb-totals": _backtest_cfb_totals,
     "injury-moves": _injury_moves,
     "backtest-nfl-opener": lambda a, s: _backtest_nfl_opener(s),
     "score-test": _score_test,
