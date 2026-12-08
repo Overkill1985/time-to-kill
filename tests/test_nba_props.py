@@ -248,3 +248,45 @@ def test_anchored_model_keeps_a_fitted_share_of_the_lean() -> None:
     assert base is not None and view is not None
     assert view.p_over == pytest.approx(nb.anchored(0.5, base.p_over, 0.25))
     assert model.view("p1", PTS, 17.5, before, 2026, 5, None) is None  # needs the market
+
+
+def test_per_stat_anchored_model_uses_each_stats_weight() -> None:
+    from datetime import date
+
+    import numpy as np
+
+    from ttk.services.prop_forward import fit_market_weights
+
+    rng = np.random.default_rng(11)
+    rows = []
+    for market, true_w in ((PTS, 0.05), ("player_blocks", 0.5), ("player_noise", -0.4)):
+        for _ in range(4000):
+            m = float(rng.uniform(0.3, 0.7))
+            p = float(np.clip(m + rng.normal(0, 0.15), 0.02, 0.98))
+            rows.append(
+                (market, date(2026, 11, 1), m, p, bool(rng.random() < nb.anchored(m, p, true_w)))
+            )
+    rows += [("player_rare", date(2026, 11, 1), 0.5, 0.6, True)] * 5
+    weights, ses = fit_market_weights(rows)
+    assert abs(weights[PTS] - 0.05) < 3 * ses[PTS]
+    assert abs(weights["player_blocks"] - 0.5) < 3 * ses["player_blocks"]
+    assert weights["player_noise"] == 0.0  # a reversed lean is dropped, not bet against
+    assert "player_rare" not in weights  # too few props to fit
+
+    games = [pg("p1", i, 5, 20.0) for i in range(10)]
+    a = {
+        "artifact_version": nb.ARTIFACT_VERSION,
+        "kind": nb.MARKET_ANCHORED_KIND,
+        "base": artifact(0.0, 0.0),
+        "weights": {PTS: 0.25},
+    }
+    model = nb.FrozenMarketAnchoredNbaPropModel(a, games)
+    before = T0 + timedelta(days=40)
+    base = model.base.view("p1", PTS, 17.5, before, 2026, 5)
+    view = model.view("p1", PTS, 17.5, before, 2026, 5, 0.5)
+    assert base is not None and view is not None
+    assert view.p_over == pytest.approx(nb.anchored(0.5, base.p_over, 0.25))
+    assert model.view("p1", PTS, 17.5, before, 2026, 5, None) is None  # needs the market
+    model.weights = {}
+    unweighted = model.view("p1", PTS, 17.5, before, 2026, 5, 0.44)
+    assert unweighted is not None and unweighted.p_over == pytest.approx(0.44)  # the market

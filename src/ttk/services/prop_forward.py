@@ -24,7 +24,7 @@ import statistics
 from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import func, select
@@ -58,6 +58,8 @@ NBA_NAME = "nba-prop-usage"
 NBA_VERSION = "0.1.0"
 ANCHORED_NAME = "nba-prop-anchored"
 ANCHORED_VERSION = "0.1.0"
+# 0.2.0: one weight per stat (nb.MARKET_ANCHORED_KIND), fitted on every decided prop.
+MARKET_ANCHORED_VERSION = "0.2.0"
 SHRUNK_VERSION = "0.3.0"
 STARTER_VERSION = "0.4.0"
 NFL_ANCHORED_NAME = "nfl-prop-anchored"
@@ -65,7 +67,14 @@ NFL_ANCHORED_NAME = "nfl-prop-anchored"
 # 0.2.0 refits the weight on every decided prop to 2026-12-08 (docs/MODELS.md).
 NFL_ANCHORED_VERSION = "0.2.0"
 KINDS = frozenset(
-    {"nfl_prop_usage", "nfl_prop_matchup", mu.ANCHORED_KIND, nb.KIND, nb.ANCHORED_KIND}
+    {
+        "nfl_prop_usage",
+        "nfl_prop_matchup",
+        mu.ANCHORED_KIND,
+        nb.KIND,
+        nb.ANCHORED_KIND,
+        nb.MARKET_ANCHORED_KIND,
+    }
 )
 MIN_BOOKS = 2
 MIN_FOR_Z = 100
@@ -77,6 +86,7 @@ PropModel = (
     | mu.FrozenAnchoredMatchupModel
     | nb.FrozenNbaPropModel
     | nb.FrozenAnchoredNbaPropModel
+    | nb.FrozenMarketAnchoredNbaPropModel
 )
 
 
@@ -88,6 +98,8 @@ def load_model(artifact: Mapping[str, Any], games: Sequence[Any]) -> PropModel:
     """``games``: the sport's player games (``load_games``)."""
     if artifact.get("kind") == nb.ANCHORED_KIND:
         return nb.FrozenAnchoredNbaPropModel(artifact, games)
+    if artifact.get("kind") == nb.MARKET_ANCHORED_KIND:
+        return nb.FrozenMarketAnchoredNbaPropModel(artifact, games)
     if artifact.get("kind") == mu.ANCHORED_KIND:
         return mu.FrozenAnchoredMatchupModel(artifact, games)
     if artifact.get("kind") == nb.KIND:
@@ -113,7 +125,14 @@ def model_view(
     market_over: float | None = None,
 ) -> pm.PropView | mu.MatchupView | nb.NbaView | None:
     """``market_over``: the market's no-vig P(over) (an anchored model needs it)."""
-    if isinstance(model, (nb.FrozenAnchoredNbaPropModel, mu.FrozenAnchoredMatchupModel)):
+    if isinstance(
+        model,
+        (
+            nb.FrozenAnchoredNbaPropModel,
+            nb.FrozenMarketAnchoredNbaPropModel,
+            mu.FrozenAnchoredMatchupModel,
+        ),
+    ):
         return model.view(
             player_id,
             market,
@@ -336,6 +355,120 @@ def freeze_anchored_and_register(
             "base_version": f"{NBA_NAME} {NBA_VERSION}",
             "base": base.artifact,
             "weight": fit.weight,
+            "weight_se": fit.weight_se,
+            "fit": {"props": fit.props, "window": list(fit.window), "check": fit.check},
+        },
+        training_window=f"{NBA_NAME} forward props {fit.window[0]}..{fit.window[1]}",
+        validation_window="forward test from the freeze",
+        log_loss=None,
+        brier=None,
+    )
+    return row, fit
+
+
+@dataclass
+class MarketAnchoredFit:
+    weights: dict[str, float]
+    weight_se: dict[str, float]
+    props: int
+    window: tuple[str, str]
+    check: dict[str, float]
+    """Time split: weights from the first two thirds of the days; log loss on the rest
+    for per-stat weights, one pooled weight and the market."""
+
+
+def fit_market_weights(
+    rows: Sequence[tuple[str, date, float, float, bool]],
+) -> tuple[dict[str, float], dict[str, float]]:
+    """(weight, standard error) per stat from (market key, day, market P(over), model
+    P(over), went over) rows. A negative weight is set to 0: the market's chance."""
+    by_market: dict[str, list[tuple[float, float, bool]]] = {}
+    for market, _, m, p, over in rows:
+        by_market.setdefault(market, []).append((m, p, over))
+    weights, ses = {}, {}
+    for market, triples in sorted(by_market.items()):
+        if len(triples) < MIN_FOR_Z:
+            continue  # too few to fit: the stat gets no weight (the market's chance)
+        w, se = nb.fit_weight(triples)
+        weights[market], ses[market] = max(0.0, w), se
+    return weights, ses
+
+
+def fit_market_anchored(
+    session: Session, base: ModelVersion, cutoff: datetime
+) -> MarketAnchoredFit:
+    """Per-stat weights from ``base``'s forward props decided on games before ``cutoff``."""
+    scored_rows = [r for r in scored(session, base.id) if r.prediction.created_at < cutoff]
+    if len(scored_rows) < MIN_FOR_Z:
+        raise ValueError(f"{len(scored_rows)} decided props for {base.name}: need {MIN_FOR_Z}")
+    games = {
+        g.id: g.commence_time
+        for g in session.scalars(
+            select(Game).where(Game.id.in_({r.prediction.game_id for r in scored_rows}))
+        )
+    }
+    if any(t >= cutoff for t in games.values()):
+        raise ValueError("a decided prop's game is after the cutoff")
+    rows = [
+        (
+            r.prediction.market,
+            games[r.prediction.game_id].date(),
+            r.prediction.market_over,
+            r.prediction.p_over,
+            r.over,
+        )
+        for r in scored_rows
+    ]
+    weights, ses = fit_market_weights(rows)
+    days = sorted({d for _, d, _, _, _ in rows})
+    split = days[max(1, (2 * len(days)) // 3) - 1]
+    early = [r for r in rows if r[1] <= split]
+    late = [r for r in rows if r[1] > split]
+    check: dict[str, float] = {}
+    if early and late:
+        w_early, _ = fit_market_weights(early)
+        pooled, _ = nb.fit_weight([(m, p, o) for _, _, m, p, o in early])
+        check = {
+            "props_last_part": float(len(late)),
+            "per_stat": statistics.fmean(
+                _ll(nb.anchored(m, p, w_early.get(k, 0.0)), o) for k, _, m, p, o in late
+            ),
+            "pooled_weight": pooled,
+            "pooled": statistics.fmean(_ll(nb.anchored(m, p, pooled), o) for _, _, m, p, o in late),
+            "market": statistics.fmean(_ll(m, o) for _, _, m, _, o in late),
+        }
+    return MarketAnchoredFit(weights, ses, len(rows), (str(days[0]), str(days[-1])), check)
+
+
+def freeze_nba_market_anchored_and_register(
+    session: Session, now: datetime | None = None
+) -> tuple[ModelVersion, MarketAnchoredFit]:
+    """``nba-prop-anchored 0.2.0``: the market's chance plus a per-stat share of NBA
+    v0.1's lean, fitted on v0.1's forward props decided before ``now``."""
+    now = now or utcnow()
+    base = session.scalars(
+        select(ModelVersion).where(
+            ModelVersion.name == NBA_NAME, ModelVersion.version == NBA_VERSION
+        )
+    ).first()
+    if base is None or not base.artifact:
+        raise ValueError(f"register {NBA_NAME} {NBA_VERSION} first (--model nba)")
+    fit = fit_market_anchored(session, base, now)
+    row = register(
+        session,
+        name=ANCHORED_NAME,
+        version=MARKET_ANCHORED_VERSION,
+        sport=Sport.NBA,
+        algorithm="logit(market) + stat weight x (logit(nba-prop-usage) - logit(market))",
+        features=[f"{NBA_NAME} {NBA_VERSION}", "market no-vig P(over)"],
+        artifact={
+            "artifact_version": nb.ARTIFACT_VERSION,
+            "kind": nb.MARKET_ANCHORED_KIND,
+            "market": "PLAYER_PROP",
+            "sport": "NBA",
+            "base_version": f"{NBA_NAME} {NBA_VERSION}",
+            "base": base.artifact,
+            "weights": fit.weights,
             "weight_se": fit.weight_se,
             "fit": {"props": fit.props, "window": list(fit.window), "check": fit.check},
         },

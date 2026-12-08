@@ -678,3 +678,41 @@ class FrozenAnchoredNbaPropModel:
             return None
         p = anchored(market_over, v.p_over, self.weight)
         return NbaView(v.mean, v.usage_mean, v.defense_factor, p, v.games)
+
+
+MARKET_ANCHORED_KIND = "nba_prop_anchored_markets"
+"""The anchored model with one weight per stat. After 0.1.0's freeze the share of v0.1's
+lean worth keeping ran from about 0.05 (points, threes) to 0.3-0.5 (steals, blocks), so
+one pooled weight overstated the first and understated the second."""
+
+
+class FrozenMarketAnchoredNbaPropModel:
+    """v0.1's view, its chance pulled to the market's by that stat's weight. A stat with
+    no weight gets 0: the market's chance."""
+
+    def __init__(self, artifact: Mapping[str, Any], games: Sequence[PlayerGame]) -> None:
+        if artifact.get("artifact_version") != ARTIFACT_VERSION or artifact.get("kind") != (
+            MARKET_ANCHORED_KIND
+        ):
+            raise ValueError("not a per-stat anchored NBA prop model artifact of a known version")
+        self.base = FrozenNbaPropModel(artifact["base"], games)
+        self.weights = {str(m): float(w) for m, w in artifact["weights"].items()}
+        self.dists = self.base.dists
+
+    def view(
+        self,
+        player_id: str,
+        market: str,
+        line: float,
+        before: datetime,
+        season: int,
+        opponent_id: int,
+        market_over: float | None,
+    ) -> NbaView | None:
+        if market_over is None:
+            return None  # anchored to the market: no market, no view
+        v = self.base.view(player_id, market, line, before, season, opponent_id)
+        if v is None:
+            return None
+        p = anchored(market_over, v.p_over, self.weights.get(market, 0.0))
+        return NbaView(v.mean, v.usage_mean, v.defense_factor, p, v.games)

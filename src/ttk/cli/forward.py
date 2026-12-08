@@ -80,6 +80,28 @@ def _forward(args: argparse.Namespace, settings: Settings) -> int:
         from ttk.services.prop_forward import freeze_and_register as freeze_props
 
         with factory() as session:
+            if args.model == "nba-anchored-stats":
+                from ttk.services.prop_forward import freeze_nba_market_anchored_and_register
+
+                prop_row, stat_fit = freeze_nba_market_anchored_and_register(session)
+                session.commit()
+                print(
+                    f"registered {prop_row.name} {prop_row.version} (DEVELOPMENT) from "
+                    f"{stat_fit.props} decided props {stat_fit.window[0]}..{stat_fit.window[1]}"
+                )
+                for market, w in stat_fit.weights.items():
+                    print(f"  {market}: weight {w:.3f} (se {stat_fit.weight_se[market]:.3f})")
+                c = stat_fit.check
+                if c:
+                    print(
+                        f"  time split, last {c['props_last_part']:.0f} props log loss: per stat "
+                        f"{c['per_stat']:.5f}, pooled weight {c['pooled_weight']:.3f} "
+                        f"{c['pooled']:.5f}, market {c['market']:.5f}"
+                    )
+                for line in snapshot_pulls(session):
+                    print(line)
+                session.commit()
+                return 0
             if args.model in ("nba-anchored", "nfl-anchored"):
                 freeze_anchored = (
                     freeze_anchored_and_register
@@ -411,7 +433,16 @@ def register(sub: Any) -> None:
     )
     prop_freeze.add_argument(
         "--model",
-        choices=["usage", "matchup", "shrunk", "starter", "nba", "nba-anchored", "nfl-anchored"],
+        choices=[
+            "usage",
+            "matchup",
+            "shrunk",
+            "starter",
+            "nba",
+            "nba-anchored",
+            "nba-anchored-stats",
+            "nfl-anchored",
+        ],
         default="usage",
         help=(
             "usage = v0.1 (recent usage); matchup = v0.2 (adds the opposing defense); "
@@ -419,6 +450,7 @@ def register(sub: Any) -> None:
             "starter = v0.4 (v0.3, passing stats scaled to a full-game starter); "
             "nba = NBA v0.1 (usage shrunk to role x the opponent); "
             "nba-anchored = the market's chance plus a fitted share of NBA v0.1's lean; "
+            "nba-anchored-stats = the same with one share per stat (0.2.0); "
             "nfl-anchored = the same for NFL v0.3, on receptions and receiving yards"
         ),
     )

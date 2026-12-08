@@ -758,3 +758,20 @@ Each frozen key-number model's expected home margin minus the ESPN closing line,
 - **Model:** logit P(over) = logit(market no-vig) + weight x (logit(v0.1) - logit(market)), with v0.1 frozen as it was. No intercept: the first week's unders (55% against a market 49%) are not built in.
 - **Fitted** on those 4,882 v0.1 forward props: weight **0.174** (se 0.061). Time split inside them: the weight from the first days (0.166), on the last 2,135 props, log loss 0.6830 against the market's 0.6838 and v0.1's 0.6985: level with the market, not better.
 - **Test:** forward only, on games after the freeze (those props were v0.1's test; they are this model's training data). v0.1 keeps being recorded beside it.
+
+### One weight per stat: `nba-prop-anchored 0.2.0` (code 2026-12-08, not yet registered)
+
+- **Why:** on the 87,432 props decided after 0.1.0's freeze the share of v0.1's lean worth keeping was 0.126 (se 0.016) overall, a little under the frozen 0.174, but it differs sharply by stat: about 0.05-0.10 on points, threes and the points combos, 0.18 on rebounds, 0.32 on steals, 0.47 on blocks. One pooled weight overstates the first group and understates the last.
+- **Model:** the same construction with the weight looked up per stat (`nba_props.FrozenMarketAnchoredNbaPropModel`, kind `nba_prop_anchored_markets`); a negative fitted weight is set to 0 and a stat with fewer than 100 decided props gets none (the market's chance). v0.1 stays frozen as it was.
+- **Fit as of 2026-12-08** (`ttk prop-model-freeze --model nba-anchored-stats`, 92,314 decided props; the registered weights are whatever this gives on the day it is run): assists 0.114, blocks 0.474, points 0.094, points + assists 0.060, points + rebounds 0.119, points + rebounds + assists 0.077, rebounds 0.177, rebounds + assists 0.182, steals 0.315, threes 0.075. Time split (weights from the first two thirds of the days, log loss on the last 30,372 props): per stat 0.68225, one pooled weight (0.098) 0.68229, the market 0.68291.
+- **Registering it:** the kind is new, so the long-running collector and forward-test loops must be restarted on this code first; a loop on older code would not know the kind.
+- **Caveat:** the fitting sample includes 0.1.0's test props, so it is not evidence for 0.2.0. **Test:** forward only, on games after its freeze. 0.1.0 keeps being recorded beside it.
+
+## Forward review of the basketball team models (2026-12-08)
+
+How much of each model's own lean over the market was worth keeping on its forward snapshots (the `nba_props.fit_weight` fit; 1 = as stated, 0 = the market alone). Nothing was refitted or re-registered from this.
+
+- **Anchored models are not overstating.** NCAAB spread 0.12 (se 0.52) at 1 h and 0.75 (0.40) at 24 h; NCAAB total 0.98 (0.80) and 0.72 (0.62); NCAAB moneyline 0.42 (0.52) and 0.86 (0.31); NBA spread 1.4-1.7 (1.3) at 1 h; NBA total 0.65 (2.3). Their leans are small, so the weights are loose, but none is measurably below 1. No tightened version is warranted.
+- **Standalone models' leans are worth about a tenth.** NCAAB key spread 0.01 (0.06) at 1 h, 0.14 (0.06) at 24 h; NCAAB standalone total 0.13 (0.11); NBA key spreads -0.12 to +0.16 (0.3); NBA standalone total -0.31 (0.30) at 1 h. Their stated chances should not be quoted as chances.
+- **`ncaab-ml-spread-implied-eff`** is still ahead of the market on log loss (z -3.5 at 24 h, -2.2 at 1 h), but in 129 games with a BetMGM moneyline on both sides at the 24-hour snapshot it never beat that book's price by 2 points: the lead is smaller than one book's margin.
+- **Sides the public likes lose at the best price:** NCAAB overs -5.1% (1 h) and -8.5% (24 h), home teams against the spread -9.4% (z -3.9); NBA prop overs -6.2% (z -7.6 on 43,491). The other sides were about break-even at the best price (unders -2.4% to +0.2%, road teams +2.3%, NBA prop unders +0.2%), which is a loss at a single book.
