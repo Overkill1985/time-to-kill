@@ -714,6 +714,13 @@ Each frozen key-number model's expected home margin minus the ESPN closing line,
 - **Fitted** (`ttk prop-model-freeze --model nfl-anchored`) on the 1,187 decided v0.3 receiving props: weight **0.491** (se 0.115). Time split: 0.470 from the first part; on the last 90 props log loss 0.6632 against v0.3's 0.6642 and the market's 0.6813.
 - **Caveat:** the two markets were chosen after looking at v0.3's forward props by stat, so the fitting sample is not evidence. **Test:** forward only, from Week 9 (2026-11-01), on games after the freeze; a z from 100 decided props. v0.3 keeps being recorded beside it.
 
+### Tightened: `nfl-prop-anchored 0.2.0` (2026-12-08)
+
+- **Why:** 0.1.0's weight (0.491) was fitted on 1,187 props from two weeks that had also picked its markets. On the 4,098 receiving props decided after its freeze, the share of v0.3's lean worth keeping was **0.18** (se 0.06): 0.22 on receiving yards, 0.14 on receptions, the same at 24 h and 1 h. 0.1.0 was level with the market, not ahead, and its stated chances overstated the lean about twofold (stated 60-70% on receiving yards hit 51% of 156).
+- **Model:** the same construction and markets, v0.3 still frozen as it was; only the weight changes. Fitted on all 5,285 decided v0.3 receiving props, 2026-10-18..12-08: weight **0.252** (se 0.056). Time split: 0.264 from the first part; on the last 1,300 props log loss 0.6846 against v0.3's 0.7014 and the market's 0.6858.
+- **Other stats, same sample, for the record:** pass yards -0.52 (se 0.17), rush attempts -0.08 (0.07), rush yards +0.01 (0.09), anytime touchdown +0.11 (0.10), completions +0.08 (0.15), pass attempts +0.22 (0.15). None is anchored: the lean adds nothing measurable there.
+- **Caveat:** the fitting sample includes 0.1.0's test props, so it is not evidence for 0.2.0. **Test:** forward only, on games after this freeze. 0.1.0 keeps being recorded beside it.
+
 ## NBA player props (2026-10-20)
 
 `nba-prop-usage 0.1.0`, DEVELOPMENT (`research/nba_props.py`; `ttk prop-model-freeze --model nba`, `ttk prop-report`). Recorded on every NBA props pull (24 h and 1 h before tip) from the 2026-27 opener, and shown on the Player props page.

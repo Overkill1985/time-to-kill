@@ -61,7 +61,9 @@ ANCHORED_VERSION = "0.1.0"
 SHRUNK_VERSION = "0.3.0"
 STARTER_VERSION = "0.4.0"
 NFL_ANCHORED_NAME = "nfl-prop-anchored"
-NFL_ANCHORED_VERSION = "0.1.0"
+# 0.1.0 (weight 0.49, fitted to 2026-10-30) kept about 0.18 of the lean after its freeze;
+# 0.2.0 refits the weight on every decided prop to 2026-12-08 (docs/MODELS.md).
+NFL_ANCHORED_VERSION = "0.2.0"
 KINDS = frozenset(
     {"nfl_prop_usage", "nfl_prop_matchup", mu.ANCHORED_KIND, nb.KIND, nb.ANCHORED_KIND}
 )
