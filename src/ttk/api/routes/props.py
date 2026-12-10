@@ -12,6 +12,8 @@ from sqlalchemy.orm import Session
 from ttk.api.common import EASTERN, SessionDep
 from ttk.db.models import utcnow
 from ttk.domain import Sport
+from ttk.research import nba_props as nb
+from ttk.research import prop_matchup as mu
 from ttk.services.player_props import props_for_games, upcoming_games
 from ttk.services.prop_forward import (
     PropModel,
@@ -24,13 +26,18 @@ from ttk.services.prop_forward import (
 
 router = APIRouter()
 
+ANCHORED_KINDS = (nb.ANCHORED_KIND, nb.MARKET_ANCHORED_KIND, mu.ANCHORED_KIND)
+
 
 PROP_MODEL_TTL = timedelta(hours=6)
 
 
 def _prop_model(app: Any, session: Session, sport: Sport) -> tuple[str, PropModel] | None:
-    """The sport's newest frozen prop model (NFL: the matchup one when registered),
-    loaded once and kept ``PROP_MODEL_TTL`` (its state - the players' games - moves on)."""
+    """The sport's newest market-anchored prop model, loaded once and kept
+    ``PROP_MODEL_TTL`` (its state - the players' games - moves on). The stand-alone
+    models overstate their leans (forward tests: about a tenth to a quarter of a lean
+    holds up), so one is shown only while the sport has no anchored model; an anchored
+    model gives no chance on a prop it found no lean worth keeping on."""
     cache: dict[Sport, tuple[datetime, tuple[str, PropModel] | None]] = getattr(
         app.state, "prop_models", {}
     )
@@ -42,8 +49,9 @@ def _prop_model(app: Any, session: Session, sport: Sport) -> tuple[str, PropMode
     if not versions:
         cache[sport] = (utcnow(), None)
         return None
+    anchored = [v for v in versions if (v.artifact or {}).get("kind") in ANCHORED_KINDS]
     matchup = [v for v in versions if (v.artifact or {}).get("kind") == "nfl_prop_matchup"]
-    version = (matchup or versions)[-1]
+    version = (anchored or matchup or versions)[-1]
     loaded = (
         f"{version.name} {version.version}",
         load_model(version.artifact or {}, load_games(session, sport)),
@@ -111,6 +119,7 @@ def player_props(
         "model": ", ".join(names) or None,
         "note": (
             "Hit rates describe past games; the prop model is in testing (it has not "
-            "beaten the market), so none of these is a recommendation."
+            "beaten the market), so none of these is a recommendation. Its chance is the "
+            "market's, moved by the share of the model's lean that has held up."
         ),
     }

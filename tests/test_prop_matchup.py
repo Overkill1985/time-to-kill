@@ -165,6 +165,36 @@ def test_matchup_model_is_forward_tested_and_shown_on_the_props_api(
     assert body["model"] == "nfl-prop-matchup 0.2.0"
     row = body["props"][0]
     assert row["model_over"] == pytest.approx(p.p_over) and row["model_mean"] > 260
+    # Once an anchored model is registered the page shows it instead: no chance on a
+    # passing prop, where it found no lean worth keeping.
+    with session_factory() as s:
+        register(
+            s,
+            name="nfl-prop-anchored",
+            version="0.2.0",
+            sport=Sport.NFL,
+            algorithm="test",
+            features=list(mu.ANCHORED_MARKETS),
+            artifact={
+                "artifact_version": mu.ARTIFACT_VERSION,
+                "kind": mu.ANCHORED_KIND,
+                "base": artifact(0.5),
+                "markets": list(mu.ANCHORED_MARKETS),
+                "weight": 0.25,
+            },
+            training_window="2023-2024",
+            validation_window="2025-2025",
+            log_loss=None,
+            brier=None,
+        )
+        s.commit()
+    body = (
+        TestClient(create_app(Settings(database_url=database_url)), base_url="http://localhost")
+        .get("/api/props", params={"date": "2026-10-18"})
+        .json()
+    )
+    assert body["model"] == "nfl-prop-anchored 0.2.0"
+    assert body["props"][0]["model_over"] is None
 
 
 def test_game_model_builder_skips_every_prop_model_kind(
