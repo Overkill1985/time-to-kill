@@ -759,7 +759,7 @@ Each frozen key-number model's expected home margin minus the ESPN closing line,
 - **Fitted** on those 4,882 v0.1 forward props: weight **0.174** (se 0.061). Time split inside them: the weight from the first days (0.166), on the last 2,135 props, log loss 0.6830 against the market's 0.6838 and v0.1's 0.6985: level with the market, not better.
 - **Test:** forward only, on games after the freeze (those props were v0.1's test; they are this model's training data). v0.1 keeps being recorded beside it.
 
-### One weight per stat: `nba-prop-anchored 0.2.0` (code 2026-12-08, not yet registered)
+### One weight per stat: `nba-prop-anchored 0.2.0` (registered 2026-12-08)
 
 - **Why:** on the 87,432 props decided after 0.1.0's freeze the share of v0.1's lean worth keeping was 0.126 (se 0.016) overall, a little under the frozen 0.174, but it differs sharply by stat: about 0.05-0.10 on points, threes and the points combos, 0.18 on rebounds, 0.32 on steals, 0.47 on blocks. One pooled weight overstates the first group and understates the last.
 - **Model:** the same construction with the weight looked up per stat (`nba_props.FrozenMarketAnchoredNbaPropModel`, kind `nba_prop_anchored_markets`); a negative fitted weight is set to 0 and a stat with fewer than 100 decided props gets none (the market's chance). v0.1 stays frozen as it was.
