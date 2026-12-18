@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import time
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
 from sqlalchemy import select
@@ -26,6 +26,7 @@ from ttk.domain import GameStatus, Sport
 from ttk.providers.base import ProviderError
 from ttk.providers.espn import EspnScheduleProvider
 from ttk.providers.espn_odds import BookLine, EspnCoreOdds, parse_item
+from ttk.services.orientation_audit import is_mirrored
 from ttk.services.runs import RunResult, audited_run
 from ttk.services.schedule_ingest import run_schedule_ingestion
 
@@ -50,9 +51,42 @@ def season_window(sport: Sport, season: int) -> SeasonWindow:
     return SeasonWindow(date(season, 8, 20), date(season + 1, 2, 20))  # football
 
 
-def _store(session: Session, game_id: int, lines: list[BookLine]) -> int:
-    written = 0
+def _reverse(line: BookLine) -> BookLine:
+    return replace(
+        line,
+        home_spread=None if line.home_spread is None else -line.home_spread,
+        home_spread_odds=line.away_spread_odds,
+        away_spread_odds=line.home_spread_odds,
+        home_moneyline=line.away_moneyline,
+        away_moneyline=line.home_moneyline,
+    )
+
+
+def orient(lines: list[BookLine], swapped: bool) -> list[BookLine]:
+    """ESPN's lines on our home team. ``swapped``: ESPN's home is our away. An opener
+    recorded before ESPN reversed the game still has the old sides, so it is left
+    alone when reversing it would make it the mirror of the same book's close."""
+    if not swapped:
+        return lines
+    closes = {x.book: _reverse(x).home_spread for x in lines if x.moment != "open"}
+    out = []
     for line in lines:
+        turned = _reverse(line)
+        close = closes.get(line.book)
+        if (
+            line.moment == "open"
+            and close is not None
+            and turned.home_spread is not None
+            and is_mirrored(turned.home_spread, close)
+        ):
+            turned = line
+        out.append(turned)
+    return out
+
+
+def _store(session: Session, game_id: int, lines: list[BookLine], *, swapped: bool) -> int:
+    written = 0
+    for line in orient(lines, swapped):
         provider = f"{'espn-open' if line.moment == 'open' else 'espn'}:{line.book}"
         row = session.scalar(
             select(ReportedLine).where(
@@ -84,7 +118,7 @@ def import_season_odds(
     def work(session: Session, run: IngestionRun) -> RunResult:
         has_lines = select(ReportedLine.game_id).where(ReportedLine.provider.like("espn:%"))
         pending = session.execute(
-            select(Game.id, GameSourceId.source_identifier)
+            select(Game.id, GameSourceId.source_identifier, GameSourceId.swapped)
             .join(
                 GameSourceId, (GameSourceId.game_id == Game.id) & (GameSourceId.provider == "espn")
             )
@@ -98,10 +132,10 @@ def import_season_odds(
         ).all()
         stats: Counter[str] = Counter({"season": season, "games_pending": len(pending)})
         written = 0
-        for i, (game_id, event_id) in enumerate(pending, start=1):
+        for i, (game_id, event_id, swapped) in enumerate(pending, start=1):
             lines = [line for item in odds.fetch(sport, event_id) for line in parse_item(item)]
             if lines:
-                written += _store(session, game_id, lines)
+                written += _store(session, game_id, lines, swapped=swapped)
                 stats["games_with_lines"] += 1
                 stats["games_with_openers"] += any(x.moment == "open" for x in lines)
             else:

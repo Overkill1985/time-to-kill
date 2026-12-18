@@ -196,13 +196,18 @@ def _backup(args: argparse.Namespace, settings: Settings) -> int:
 
 def _audit_orientation(args: argparse.Namespace, settings: Settings) -> int:
     from ttk.db.session import make_engine, make_session_factory
-    from ttk.services.orientation_audit import exclude_flipped
+    from ttk.services.orientation_audit import exclude_flipped, restore_misjudged
 
     factory = make_session_factory(make_engine(settings.database_url))
     with factory() as session:
+        restored = restore_misjudged(session, apply=args.apply)
         flipped = exclude_flipped(session, apply=args.apply)
         if args.apply:
             session.commit()
+    print(
+        f"{len(restored)} mistaken exclusions on {len({f.game_id for f in restored})} games"
+        + (" reversed" if args.apply else " (dry run; --apply to reverse)")
+    )
     for f in flipped:
         print(
             f"{f.model:44s} game {f.game_id} {f.horizon_hours:3d} h: line {f.home_line:+.1f} "

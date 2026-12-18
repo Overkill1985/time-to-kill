@@ -203,8 +203,9 @@ def _reorient(
 ) -> bool:
     """A provider can reverse an event's home and away after we linked it (PropLine
     merging two listings, 2026-10: Texas Tech @ Cincinnati was stored with each
-    side's spread on the other team). Check the orientation on every fetch, and
-    correct the link when the teams now resolve the other way round.
+    side's spread on the other team; ESPN at neutral sites, 2026-11). Check the
+    orientation on every fetch, and correct the link when the teams now resolve the
+    other way round.
 
     One team is enough when the other no longer resolves: 2026-11 PropLine reversed
     Nicholls @ Ole Miss and renamed "Nicholls St." to "Nicholls State Colonels" in
@@ -389,6 +390,10 @@ def _find_game(
             settled = _settle_placeholder(session, g, game, link, stats)
             if settled is not None:
                 return settled
+            # ESPN reverses home and away too, mostly at neutral sites (2026-11: 75
+            # finals stored with the teams' scores exchanged). When the sides cannot
+            # be told, the link keeps the orientation it had.
+            _reorient(session, g, game, link, stats)
             # Keep display names current even for games already linked.
             home_ref, away_ref = (g.away, g.home) if link.swapped else (g.home, g.away)
             for team_id, ref in ((game.home_team_id, home_ref), (game.away_team_id, away_ref)):

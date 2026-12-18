@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session, aliased
 from ttk import betting_math as bm
 from ttk.db.models import (
     ForwardExclusion,
+    ForwardExclusionReversal,
     ForwardPrediction,
     ForwardScore,
     Game,
@@ -490,7 +491,7 @@ def scored_rows(
     """Every forward snapshot on a finished game, oldest kickoff first, with its
     result and closing-line value (stored by ``score_finished``; replayed, without
     writing, for any snapshot not stored yet). ``model`` is "name version". Records
-    in ``forward_exclusions`` are left out."""
+    in ``forward_exclusions`` are left out, unless the exclusion was reversed."""
     query = (
         select(ForwardPrediction, Game, ModelVersion, ForwardScore)
         .join(Game, Game.id == ForwardPrediction.game_id)
@@ -499,7 +500,13 @@ def scored_rows(
         .where(
             Game.status == GameStatus.FINAL,
             # Records marked as not to count (services/orientation_audit) stay stored.
-            ForwardPrediction.id.not_in(select(ForwardExclusion.forward_prediction_id)),
+            ForwardPrediction.id.not_in(
+                select(ForwardExclusion.forward_prediction_id).where(
+                    ForwardExclusion.forward_prediction_id.not_in(
+                        select(ForwardExclusionReversal.forward_prediction_id)
+                    )
+                )
+            ),
         )
         .order_by(ModelVersion.name, ForwardPrediction.horizon_hours, Game.commence_time)
     )

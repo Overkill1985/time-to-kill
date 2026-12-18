@@ -678,6 +678,22 @@ class ForwardExclusion(Base):
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
+class ForwardExclusionReversal(Base):
+    """An exclusion found to be a mistake: the record counts again. The exclusion stays
+    as it was written. First use (2026-12-17): ESPN's close itself had been stored
+    with the teams reversed, so correct records were judged mirrored. Append-only."""
+
+    __tablename__ = "forward_exclusion_reversals"
+
+    forward_prediction_id: Mapped[int] = mapped_column(
+        ForeignKey("forward_exclusions.forward_prediction_id"), primary_key=True
+    )
+    reason: Mapped[str] = mapped_column(String(200))
+    reference_line: Mapped[float | None] = mapped_column(Float)
+    """The corrected reference home spread."""
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
 class Prediction(Base):
     """Immutable prediction snapshot. A re-run writes a new row."""
 

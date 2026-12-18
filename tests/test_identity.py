@@ -675,3 +675,27 @@ def test_placeholder_stays_while_espn_still_says_tbd(
         game = s.scalars(select(Game)).one()
         assert s.get_one(Team, game.home_team_id).name.startswith("TBD")
         assert game.status == GameStatus.SCHEDULED
+
+
+@pytest.mark.parametrize("linked_reversed", [False, True])
+def test_espn_reversing_home_and_away_keeps_each_teams_score(
+    session_factory: sessionmaker[Session], linked_reversed: bool
+) -> None:
+    """2026-11: ESPN exchanged home and away on neutral-site games after we linked
+    them, and 75 finals were stored with each team's score on the other."""
+    first, then = (AIR_FORCE, BOISE), (BOISE, AIR_FORCE)
+    if linked_reversed:  # the books created the game, ESPN linked to it reversed
+        game = replace(espn_game(), provider="books", source_identifier="b1", espn_event_id=None)
+        run_odds_ingestion(session_factory, Odds(game), Sport.CFB)
+    run_schedule_ingestion(
+        session_factory, Schedule(espn_game(*first)), Sport.CFB, KICK.date(), KICK.date()
+    )
+    final = espn_game(*then, status=GameStatus.FINAL, home_score=31, away_score=21)
+    run_schedule_ingestion(session_factory, Schedule(final), Sport.CFB, KICK.date(), KICK.date())
+    with session_factory() as s:
+        game_row = s.scalars(select(Game)).one()
+        by_team = {
+            s.get_one(Team, game_row.home_team_id).espn_id: game_row.home_score,
+            s.get_one(Team, game_row.away_team_id).espn_id: game_row.away_score,
+        }
+        assert by_team == {BOISE.espn_id: 31, AIR_FORCE.espn_id: 21}
