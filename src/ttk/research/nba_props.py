@@ -452,7 +452,8 @@ def _arrays(
 def _mu(a: _Arrays, k: float, beta: float) -> np.ndarray:
     nn = np.minimum(a.n, N_CAP)
     usage = a.m if k <= 0 else (nn * a.m + k * a.prior) / (nn + k)
-    return np.maximum(usage * a.f**beta, 1e-6)
+    mu: np.ndarray = np.maximum(usage * a.f**beta, 1e-6)
+    return mu
 
 
 def _fit_stat(a: _Arrays, market: str, betas: Sequence[float]) -> StatFit:
